@@ -150,3 +150,64 @@ def test_tools_unsupported_error():
 def test_num_ctx_is_sent(server):
     Ollama(host=server.url, model="mistral", num_ctx=8192).ask("x")
     assert server.requests[0]["options"]["num_ctx"] == 8192
+
+
+# ─────────────────────────────────────────────
+# Appels d'outils écrits en texte (petits modèles)
+# ─────────────────────────────────────────────
+
+from llm.ollama import parse_text_tool_calls  # noqa: E402
+
+NAMES = {"souvenirs", "calculer"}
+
+
+@pytest.mark.parametrize("text", [
+    '{"name": "souvenirs", "arguments": {}}',
+    '```json\n{"name": "souvenirs", "arguments": {}}\n```',
+    '<tool_call>\n{"name": "souvenirs", "arguments": {}}\n</tool_call>',
+    '[{"function": {"name": "souvenirs", "arguments": "{}"}}]',
+    '{"name": "souvenirs", "parameters": {}}',
+])
+def test_parse_text_tool_calls_formats(text):
+    assert parse_text_tool_calls(text, NAMES) == [
+        {"function": {"name": "souvenirs", "arguments": {}}}
+    ]
+
+
+@pytest.mark.parametrize("text", [
+    "Le serveur va bien.",
+    '{"name": "rm_rf", "arguments": {}}',
+    '{"cle": "valeur"}',
+    "{pas du json",
+    "[1, 2]",
+])
+def test_parse_text_tool_calls_ignores_normal_text(text):
+    assert parse_text_tool_calls(text, NAMES) == []
+
+
+TOOLS = [{"type": "function", "function": {"name": "souvenirs"}}]
+
+
+def test_chat_turns_text_tool_call_into_tool_call(server):
+    server.replies.append({"content": '{"name": "souvenirs", "arguments": {}}'})
+    tokens = []
+    reply = Ollama(host=server.url, model="mistral").chat(
+        [{"role": "user", "content": "x"}], tools=TOOLS, on_token=tokens.append)
+    assert reply["tool_calls"] == [{"function": {"name": "souvenirs", "arguments": {}}}]
+    assert reply["content"] == "" and tokens == []
+    assert "held" not in reply
+
+
+def test_chat_sends_held_json_like_text_that_is_not_a_tool(server):
+    server.replies.append({"content": "[Note] Le serveur va bien"})
+    tokens = []
+    reply = Ollama(host=server.url, model="mistral").chat(
+        [{"role": "user", "content": "x"}], tools=TOOLS, on_token=tokens.append)
+    assert "".join(tokens) == "[Note] Le serveur va bien"
+    assert reply["content"] == "[Note] Le serveur va bien" and reply["tool_calls"] == []
+
+
+def test_chat_without_tools_never_parses_text(server):
+    server.replies.append({"content": '{"name": "souvenirs", "arguments": {}}'})
+    reply = Ollama(host=server.url, model="mistral").chat([{"role": "user", "content": "x"}])
+    assert reply["tool_calls"] == []

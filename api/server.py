@@ -283,7 +283,9 @@ def create_app(
 
     @app.get("/api/history")
     def history(session: Session = Depends(session_for)):
-        return {"messages": session.brain.short_term.get_history()}
+        memory = session.brain.short_term
+        log = getattr(memory, "log", None)
+        return {"messages": log() if log else memory.get_history()}
 
     @app.post("/api/conversation/clear")
     def clear(session: Session = Depends(session_for)):

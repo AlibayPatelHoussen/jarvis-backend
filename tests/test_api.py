@@ -285,7 +285,33 @@ def test_role_change_keeps_conversation(setup):
     sessions.get("carla", "user").brain.short_term.add("user", "bonjour")
     promoted = sessions.get("carla", "admin")
     assert promoted.role == "admin" and "executer_commande" in promoted.brain.tools
-    assert promoted.brain.short_term.count() == 1
+    assert promoted.brain.short_term.count() == 3  # calcul (commande directe) + bonjour
+
+
+def test_conversation_stays_until_cleared(setup, ollama, tmp_path):
+    """La discussion reste (même après un redémarrage) jusqu'à « Nouvelle conversation »."""
+    client, sessions, _ = setup
+    headers = {**AUTH, "X-Jarvis-User": "dana", "X-Jarvis-Role": "user"}
+    ollama.replies += [{"content": f"Réponse {i}"} for i in range(12)]
+    for i in range(12):
+        client.post("/api/chat", json={"message": f"Question numéro {i}"}, headers=headers)
+
+    shown = client.get("/api/history", headers=headers).json()["messages"]
+    assert len(shown) == 24  # tout, pas seulement les 20 donnés au modèle
+    assert shown[0]["content"] == "Question numéro 0" and "created_at" in shown[0]
+    assert sessions.get("dana").brain.short_term.count() == 20
+
+    # Jarvis redémarre : la discussion est toujours là
+    again = SessionManager(tmp_path / "data", sessions.environment, sessions.llm_factory)
+    restarted = TestClient(create_app(again, KEY, NotificationCenter(again)))
+    assert len(restarted.get("/api/history", headers=headers).json()["messages"]) == 24
+    brain = again.get("dana").brain
+    assert brain.short_term.get_history()[0] == {"role": "user", "content": "Question numéro 2"}
+
+    restarted.post("/api/conversation/clear", headers=headers)
+    assert restarted.get("/api/history", headers=headers).json()["messages"] == []
+    fresh = SessionManager(tmp_path / "data", sessions.environment, sessions.llm_factory)
+    assert fresh.get("dana").brain.short_term.count() == 0
 
 
 # ─────────────────────────────────────────────

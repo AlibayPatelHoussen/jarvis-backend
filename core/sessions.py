@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 from core.brain import Brain
 from core.environment import Environment
-from core.memory import LongTermMemory
+from core.memory import ConversationMemory, LongTermMemory
 from tools.tasks import Reminder, TaskStore
 
 USER_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
@@ -83,6 +83,8 @@ class SessionManager:
                 )
                 if session is not None:  # garder la conversation en cours
                     brain.short_term = session.brain.short_term
+                else:  # la discussion reste jusqu'à ce que l'utilisateur l'efface
+                    brain.short_term = ConversationMemory(self.user_db(user_id))
                 session = Session(user_id=user_id, role=role, brain=brain)
                 self._sessions[user_id] = session
             elif name:

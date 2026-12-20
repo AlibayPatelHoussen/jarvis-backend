@@ -360,10 +360,45 @@ def test_agent_several_tools_in_one_step(llm_brain, ollama_server):
 def test_agent_stops_after_max_steps(llm_brain, ollama_server):
     from core.brain import MAX_AGENT_STEPS
     ollama_server.replies += [
-        {"content": "", "tool_calls": [_call("date_heure")]}
-    ] * MAX_AGENT_STEPS
+        {"content": "", "tool_calls": [_call("calculer", expression=f"{i}+1")]}
+        for i in range(MAX_AGENT_STEPS)
+    ] + [{"content": ""}]
     assert "plus de" in llm_brain.process("boucle")
-    assert len(ollama_server.requests) == MAX_AGENT_STEPS
+    # Dernière tentative : une réponse finale sans outils
+    assert len(ollama_server.requests) == MAX_AGENT_STEPS + 1
+    assert "tools" not in ollama_server.requests[-1]
+
+
+def test_agent_answers_when_model_repeats_a_tool(llm_brain, ollama_server):
+    """Le modèle redemande le même outil : on lui demande la réponse finale."""
+    ollama_server.replies += [
+        {"content": "", "tool_calls": [_call("souvenirs")]},
+        {"content": "", "tool_calls": [_call("souvenirs")]},
+        {"content": "Je ne sais encore rien de toi."},
+    ]
+    assert llm_brain.process("Que sais-tu ?") == "Je ne sais encore rien de toi."
+    last = ollama_server.requests[-1]
+    assert "tools" not in last
+    assert "en français" in last["messages"][-1]["content"]
+
+
+def test_agent_runs_tool_call_written_as_text(llm_brain, ollama_server):
+    """qwen2.5:3b écrit parfois l'appel en JSON : on l'exécute, on n'affiche pas le JSON."""
+    ollama_server.replies += [
+        {"content": '{"name": "calculer", "arguments": {"expression": "2+2"}}'},
+        {"content": "Ça fait 4."},
+    ]
+    tokens = []
+    assert llm_brain.process("2+2 ?", on_token=tokens.append) == "Ça fait 4."
+    assert "".join(tokens) == "Ça fait 4."
+    tool_msg = ollama_server.requests[1]["messages"][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["content"] == "2+2 = 4"
+
+
+def test_tools_guide_asks_for_french_and_system_tool():
+    from core.brain import TOOLS_GUIDE
+    assert "infos_systeme" in TOOLS_GUIDE
+    assert "en français" in TOOLS_GUIDE
 
 
 def test_agent_falls_back_when_model_has_no_tools(tmp_path):

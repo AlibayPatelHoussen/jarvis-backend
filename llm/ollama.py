@@ -16,6 +16,7 @@ Pourquoi urllib et pas requests ?
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Callable, Iterator, Optional
@@ -36,6 +37,63 @@ class OllamaToolsUnsupported(OllamaError):
 class OllamaModelMissing(OllamaError):
     """Le modèle demandé n'est pas installé dans Ollama."""
     pass
+
+
+# Débuts de réponse qui annoncent peut-être un appel d'outil écrit en texte
+_TOOL_TEXT_STARTS = ("{", "[", "`", "<")
+_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+_TOOL_TAG = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", re.DOTALL)
+
+
+def parse_text_tool_calls(content: str, names: set[str]) -> list[dict]:
+    """
+    Appels d'outils écrits en texte au lieu du champ "tool_calls".
+
+    Les petits modèles (qwen2.5:3b...) écrivent parfois
+    {"name": "souvenirs", "arguments": {}} comme réponse : sans ça,
+    l'utilisateur recevait ce JSON au lieu d'une phrase.
+
+    Formats reconnus : objet ou liste JSON, bloc ```json```, balises
+    <tool_call>. Seuls les outils connus (names) comptent.
+
+    Returns:
+        Les appels au format Jarvis, ou [] si ce n'est pas un appel d'outil.
+    """
+    text = (content or "").strip()
+    if not text or not text.startswith(_TOOL_TEXT_STARTS):
+        return []
+    fence = _FENCE.match(text)
+    if fence:
+        text = fence.group(1)
+    tags = _TOOL_TAG.findall(text)
+    chunks = tags if tags else [text]
+    items = []
+    for chunk in chunks:
+        try:
+            value = json.loads(chunk)
+        except ValueError:
+            return []
+        items += value if isinstance(value, list) else [value]
+    calls = []
+    for item in items:
+        if not isinstance(item, dict):
+            return []
+        fn = item.get("function") if isinstance(item.get("function"), dict) else item
+        name = fn.get("name")
+        args = fn.get("arguments", fn.get("parameters", {}))
+        if isinstance(args, str):
+            try:
+                args = json.loads(args or "{}")
+            except ValueError:
+                return []
+        if name not in names or not isinstance(args, dict):
+            return []
+        calls.append({"function": {"name": name, "arguments": args}})
+    return calls
+
+
+def _tool_names(tools: Optional[list[dict]]) -> set[str]:
+    return {(t.get("function") or {}).get("name") for t in tools or []} - {None}
 
 
 class Ollama:
@@ -172,12 +230,22 @@ class Ollama:
             method="POST",
         )
 
+        names = _tool_names(tools)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if on_token is None:
                     data = json.loads(resp.read().decode("utf-8"))
-                    return self._normalize(data.get("message") or {})
-                return self._read_stream(resp, on_token)
+                    reply = self._normalize(data.get("message") or {})
+                else:
+                    reply = self._read_stream(resp, on_token, hold=bool(names))
+            if not reply["tool_calls"] and names:
+                calls = parse_text_tool_calls(reply["content"], names)
+                if calls:
+                    reply = {"role": "assistant", "content": "", "tool_calls": calls}
+            if on_token is not None and reply.get("held"):
+                on_token(reply["held"])
+            reply.pop("held", None)
+            return reply
 
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")
@@ -252,10 +320,18 @@ class Ollama:
     # Interne
     # ─────────────────────────────────────────
 
-    def _read_stream(self, resp, on_token: Callable[[str], None]) -> dict:
-        """Lit la réponse streamée (une ligne JSON par morceau)."""
+    def _read_stream(self, resp, on_token: Callable[[str], None], hold: bool = False) -> dict:
+        """
+        Lit la réponse streamée (une ligne JSON par morceau).
+
+        hold : avec des outils, une réponse qui commence comme du JSON
+        ("{", "[", "```", "<tool_call>") est gardée jusqu'à la fin au lieu
+        d'être streamée : c'est peut-être un appel d'outil écrit en texte.
+        Le texte gardé est renvoyé dans "held" (à envoyer s'il n'en est pas un).
+        """
         content = []
         tool_calls = []
+        holding = None  # None : pas encore décidé
         for chunk in self._iter_json_lines(resp):
             if chunk.get("error"):
                 self._raise_http_error(500, json.dumps(chunk))
@@ -263,14 +339,24 @@ class Ollama:
             piece = message.get("content") or ""
             if piece:
                 content.append(piece)
-                on_token(piece)
+                if holding is None:
+                    start = "".join(content).lstrip()
+                    if start:
+                        holding = hold and start.startswith(_TOOL_TEXT_STARTS)
+                        if not holding:
+                            on_token("".join(content))
+                elif not holding:
+                    on_token(piece)
             tool_calls.extend(message.get("tool_calls") or [])
             if chunk.get("done"):
                 break
-        return self._normalize({
+        reply = self._normalize({
             "content": "".join(content),
             "tool_calls": tool_calls,
         })
+        if holding and not tool_calls:
+            reply["held"] = reply["content"]
+        return reply
 
     @staticmethod
     def _iter_json_lines(resp) -> Iterator[dict]:
