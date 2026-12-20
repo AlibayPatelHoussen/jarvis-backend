@@ -122,10 +122,13 @@ print(r.choices[0].message.content)
 
 ```json
 {"status": "ok", "version": "1.0.0", "model": "qwen2.5:7b",
- "llm_ready": true, "warning": null}
+ "llm_ready": true, "warning": null,
+ "embed_model": "bge-m3", "semantic_ready": true}
 ```
 
-`warning` explique quoi faire si Ollama ou le modèle manquent.
+`warning` explique quoi faire si Ollama ou le modèle manquent. `semantic_ready` :
+le modèle d'embeddings de la mémoire par le sens est installé (`embed_model`
+vaut `null` avec `JARVIS_SEMANTIC=off`) ; sans lui, Jarvis marche comme avant.
 
 ### `GET /api/me`
 

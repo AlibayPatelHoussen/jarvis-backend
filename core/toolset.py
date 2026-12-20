@@ -31,10 +31,11 @@ def build_tools(
     role: str = "admin",
     command_timeout: int = 30,
     allow_commands: bool = True,
+    semantic=None,
 ) -> ToolRegistry:
-    """Outils autorisés pour ce rôle."""
+    """Outils autorisés pour ce rôle (semantic : recherche de notes par le sens)."""
     tools = register_builtin_tools(ToolRegistry(), long_term)
-    register_task_tools(tools, tasks)
+    register_task_tools(tools, tasks, semantic=semantic)
     register_web_tools(tools)
 
     system = register_system_tools(

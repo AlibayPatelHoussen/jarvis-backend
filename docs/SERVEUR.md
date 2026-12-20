@@ -134,7 +134,21 @@ cd /opt/jarvis && sudo -u jarvis .venv/bin/python start.py
 cd /opt/jarvis && sudo bash scripts/update-server.sh
 ```
 
-Récupère `main`, met à jour les dépendances, redémarre et vérifie que Jarvis répond.
+Récupère `main`, met à jour les dépendances, règle Ollama
+(`scripts/ollama-setup.sh`), redémarre et vérifie que Jarvis répond.
+
+`scripts/ollama-setup.sh` (relançable seul) :
+
+- **Plusieurs questions à la fois** : Ollama regroupe les questions de plusieurs
+  personnes dans le même passage du modèle (`OLLAMA_NUM_PARALLEL` : 4 dès 16 Go
+  de RAM, 2 dès 8 Go ; `PARALLEL=N` pour forcer), dans
+  `/etc/systemd/system/ollama.service.d/jarvis.conf`.
+- **Mémoire par le sens** : télécharge le modèle d'embeddings (`bge-m3`, ≈ 1,2 Go).
+  Chaque fait et chaque note devient un vecteur qui représente son sens, rangé
+  dans la mémoire SQLite de chaque utilisateur (extension `sqlite-vec`) : Jarvis
+  retrouve « code wifi » quand on demande « le mot de passe de la box », et ne met
+  dans le prompt que les faits utiles au message. Sans ce modèle, tout marche
+  comme avant (mots-clés).
 
 ## 5. Configuration
 
@@ -149,6 +163,10 @@ Tout est dans `/opt/jarvis/.env` (puis `sudo systemctl restart jarvis`) :
 | `JARVIS_CORS_ORIGINS` | Interfaces web autorisées à appeler l'API depuis le navigateur |
 | `JARVIS_PUSH_CONTACT` | E-mail transmis aux services de notifications push (`mailto:…`) |
 | `JARVIS_DATA_DIR` | Mémoire, tâches, rappels, notes, clés (`/var/lib/jarvis`) |
+| `OLLAMA_EMBED_MODEL` | Modèle d'embeddings de la mémoire par le sens (`bge-m3`) |
+| `JARVIS_SEMANTIC` | `off` pour couper la mémoire par le sens |
+| `JARVIS_FACTS_IN_PROMPT` | Au-delà, seuls les faits les plus proches du message vont dans le prompt (12) |
+| `JARVIS_SEMANTIC_MIN_SCORE` | Ressemblance minimale (0 à 1) d'une note jointe au message (0,55) |
 
 ## 6. Sécurité
 
@@ -167,6 +185,7 @@ Tout est dans `/opt/jarvis/.env` (puis `sudo systemctl restart jarvis`) :
 |---|---|
 | `/health` indique « Ollama n'est pas accessible » | `systemctl status ollama` puis `sudo systemctl restart ollama` |
 | `/health` indique « Le modèle … n'est pas installé » | `ollama pull <modèle>` |
+| `/health` indique `"semantic_ready": false` | `sudo bash scripts/ollama-setup.sh` (ou `ollama pull bge-m3`) |
 | L'interface reçoit `401` | Vérifier sa clé (`start.py cles liste`) |
 | Réponses lentes | Modèle plus petit (`qwen2.5:3b`) ou `OLLAMA_NUM_CTX=2048` |
 | Journal | `journalctl -u jarvis -n 100` |

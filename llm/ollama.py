@@ -193,6 +193,62 @@ class Ollama:
             raise OllamaError(f"Erreur inattendue : {e}")
 
     # ─────────────────────────────────────────
+    # Embeddings (mémoire par le sens)
+    # ─────────────────────────────────────────
+
+    def embed(self, texts: list[str], model: str = None, timeout: int = 60) -> list[list[float]]:
+        """
+        Transforme des textes en vecteurs (embeddings) : des nombres qui
+        représentent leur sens. Toute la liste passe dans le modèle en une
+        seule fois (batching) : 30 textes coûtent presque autant qu'un seul.
+
+        Args:
+            texts : Textes à transformer
+            model : Modèle d'embeddings (défaut : settings.OLLAMA_EMBED_MODEL)
+
+        Returns:
+            Un vecteur par texte, dans le même ordre
+
+        Raises:
+            OllamaModelMissing : le modèle d'embeddings n'est pas installé
+            OllamaError        : toute autre erreur
+        """
+        if not texts:
+            return []
+        model = model or settings.OLLAMA_EMBED_MODEL
+        payload = {
+            "model": model,
+            "input": list(texts),
+            # Le modèle reste chargé 30 min : pas de rechargement à chaque message
+            "keep_alive": "30m",
+        }
+        req = urllib.request.Request(
+            f"{self.host}/api/embed",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")
+            if "not found" in body.lower():
+                raise OllamaModelMissing(
+                    f"Le modèle d'embeddings '{model}' n'est pas installé. "
+                    f"Installez-le avec : ollama pull {model}"
+                )
+            raise OllamaError(f"Ollama a retourné une erreur {e.code} : {body}")
+        except urllib.error.URLError as e:
+            raise OllamaError(f"Ollama n'est pas accessible sur {self.host} ({e.reason}).")
+        except Exception as e:
+            raise OllamaError(f"Erreur inattendue : {e}")
+        vectors = data.get("embeddings") or []
+        if len(vectors) != len(texts):
+            raise OllamaError(f"Ollama a renvoyé {len(vectors)} vecteurs pour {len(texts)} textes.")
+        return vectors
+
+    # ─────────────────────────────────────────
     # Interne
     # ─────────────────────────────────────────
 

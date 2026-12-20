@@ -8,7 +8,9 @@
 #
 # Ce que fait le script (il peut être relancé sans risque) :
 #   1. installe Python (venv) et Ollama s'ils manquent
-#   2. télécharge le modèle (qwen2.5:7b, ou qwen2.5:3b si moins de 8 Go de RAM)
+#   2. télécharge le modèle (qwen2.5:7b, ou qwen2.5:3b si moins de 8 Go de RAM),
+#      le modèle d'embeddings (bge-m3, mémoire par le sens) et règle Ollama
+#      pour plusieurs questions à la fois (scripts/ollama-setup.sh)
 #   3. crée l'utilisateur système « jarvis » (sans droits root)
 #   4. crée l'environnement Python et le fichier .env (clé d'accès générée)
 #   5. installe et démarre le service systemd « jarvis »
@@ -23,6 +25,7 @@
 #                             Commandes, écritures et redémarrages restent soumis
 #                             à votre accord.
 #   JARVIS_USER_NAME=Prénom   prénom utilisé par Jarvis (défaut : votre login)
+#   JARVIS_SEMANTIC=off       sans mémoire par le sens (pas de modèle d'embeddings)
 # =====================================================================
 
 set -euo pipefail
@@ -90,6 +93,7 @@ else
   ollama pull "$MODEL"
   ok "Modèle $MODEL téléchargé"
 fi
+bash "$APP_DIR/scripts/ollama-setup.sh"
 
 # ─── 3. Utilisateur système ─────────────────────────────────────────
 step "Utilisateur système « $SERVICE_USER »"
@@ -125,6 +129,9 @@ if [ ! -f "$ENV_FILE" ]; then
 OLLAMA_HOST=http://127.0.0.1:11434
 OLLAMA_MODEL=$MODEL
 OLLAMA_NUM_CTX=4096
+# Mémoire par le sens (embeddings) — JARVIS_SEMANTIC=off pour la couper
+OLLAMA_EMBED_MODEL=bge-m3
+JARVIS_SEMANTIC=${JARVIS_SEMANTIC:-on}
 
 JARVIS_USER_NAME=${JARVIS_USER_NAME:-${SUDO_USER:-Utilisateur}}
 JARVIS_LANGUAGE=fr
