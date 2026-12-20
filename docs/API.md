@@ -255,7 +255,12 @@ Plusieurs adresses : séparées par des virgules. La clé reste obligatoire.
 
 ### `GET /api/history`
 
-Conversation en cours : `{"messages": [{"role": "user", "content": "…"}, …]}`
+Toute la discussion (200 derniers messages) :
+`{"messages": [{"role": "user", "content": "…", "created_at": "2026-12-20T20:11:00"}, …]}`.
+Elle est gardée en SQLite (table `conversation` de la base de l'utilisateur) :
+quitter la page ou redémarrer Jarvis ne l'efface pas. Le modèle reçoit les
+20 derniers messages ; seule `POST /api/conversation/clear` (ou « nouvelle
+conversation ») la supprime.
 
 ### `POST /api/conversation/clear`
 

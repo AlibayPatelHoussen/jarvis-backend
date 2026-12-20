@@ -9,8 +9,11 @@
 #      RAM, 2 dès 8 Go, sinon 1). Réglé par un fichier à part
 #      (/etc/systemd/system/ollama.service.d/jarvis.conf) ; Ollama n'est
 #      redémarré que si ce réglage change.
-#   2. Mémoire par le sens : télécharge le modèle d'embeddings (bge-m3,
-#      ≈ 1,2 Go), sauf avec JARVIS_SEMANTIC=off dans .env.
+#   2. Mémoire par le sens : télécharge le modèle d'embeddings, sauf avec
+#      JARVIS_SEMANTIC=off dans .env. OLLAMA_EMBED_MODEL=auto : bge-m3
+#      (≈ 1,2 Go) dès 12 Go de RAM, sinon granite-embedding:278m (≈ 560 Mo).
+#      Sur une machine de moins de 12 Go, un ancien « bge-m3 » est remplacé
+#      par auto (bge-m3:latest pour le garder).
 #
 # Options : PARALLEL=N (forcer le nombre), EMBED_MODEL=nom
 # Peut être relancé sans risque. Un échec ici n'empêche jamais Jarvis de
@@ -62,13 +65,20 @@ SEMANTIC="${JARVIS_SEMANTIC:-$(env_value JARVIS_SEMANTIC)}"
 case "${SEMANTIC,,}" in
   off|0|non|false) ok "Mémoire par le sens désactivée (JARVIS_SEMANTIC=off)"; exit 0 ;;
 esac
+if [ -z "${EMBED_MODEL:-}" ] && [ "$RAM_GB" -lt 12 ] && [ "$(env_value OLLAMA_EMBED_MODEL)" = "bge-m3" ]; then
+  # bge-m3 + le modèle de discussion + Nexus : trop juste sous 12 Go
+  sed -i 's/^OLLAMA_EMBED_MODEL=bge-m3$/OLLAMA_EMBED_MODEL=auto/' "$APP_DIR/.env"
+  ok "Moins de 12 Go de RAM : modèle d'embeddings plus léger (OLLAMA_EMBED_MODEL=auto)"
+fi
 EMBED_MODEL="${EMBED_MODEL:-$(env_value OLLAMA_EMBED_MODEL)}"
-EMBED_MODEL="${EMBED_MODEL:-bge-m3}"
+case "${EMBED_MODEL,,}" in
+  ""|auto) if [ "$RAM_GB" -ge 12 ]; then EMBED_MODEL=bge-m3; else EMBED_MODEL=granite-embedding:278m; fi ;;
+esac
 case "$EMBED_MODEL" in *:*) TAGGED="$EMBED_MODEL" ;; *) TAGGED="$EMBED_MODEL:latest" ;; esac
 if ollama list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF -e "$EMBED_MODEL" -e "$TAGGED"; then
   ok "Modèle d'embeddings $EMBED_MODEL déjà présent"
 else
-  echo "    Téléchargement de $EMBED_MODEL (mémoire par le sens, ≈ 1,2 Go)…"
+  echo "    Téléchargement de $EMBED_MODEL (mémoire par le sens)…"
   if ollama pull "$EMBED_MODEL"; then
     ok "Modèle d'embeddings $EMBED_MODEL téléchargé"
   else

@@ -69,8 +69,38 @@ except ValueError:
 
 # Mémoire par le sens : chaque fait / note devient un vecteur (embedding) calculé
 # par ce modèle d'Ollama et rangé dans une base vectorielle (SQLite + sqlite-vec).
-# bge-m3 : multilingue, très bon en français (≈ 1,2 Go).
-OLLAMA_EMBED_MODEL: str = os.environ.get("OLLAMA_EMBED_MODEL", "bge-m3")
+# "auto" (défaut) : bge-m3 (multilingue, très bon en français, ≈ 1,2 Go) dès
+# 12 Go de RAM ; en dessous granite-embedding:278m (multilingue, ≈ 560 Mo), pour
+# laisser la place au modèle de discussion.
+EMBED_MODEL_LARGE = "bge-m3"
+EMBED_MODEL_SMALL = "granite-embedding:278m"
+EMBED_LARGE_MIN_RAM_GB = 12
+
+
+def ram_gb() -> float:
+    """RAM totale de la machine en Go (0 si inconnue)."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) / 1024 / 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0
+
+
+def resolve_embed_model(value: str, ram: float = None) -> str:
+    """Le modèle d'embeddings à utiliser ("auto" ou vide : selon la RAM)."""
+    value = (value or "").strip()
+    if value and value.lower() != "auto":
+        return value
+    ram = ram_gb() if ram is None else ram
+    # RAM inconnue (macOS, Windows) : le meilleur modèle
+    small = ram and ram < EMBED_LARGE_MIN_RAM_GB - 0.5
+    return EMBED_MODEL_SMALL if small else EMBED_MODEL_LARGE
+
+
+OLLAMA_EMBED_MODEL: str = resolve_embed_model(os.environ.get("OLLAMA_EMBED_MODEL", "auto"))
 SEMANTIC_ENABLED: bool = os.environ.get("JARVIS_SEMANTIC", "on").lower() not in (
     "off", "0", "non", "false"
 )
