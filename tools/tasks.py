@@ -8,7 +8,7 @@ Tout est stocké dans la même base SQLite que la mémoire long terme
 
 - Tâches   : titre, échéance et priorité optionnelles, terminée ou non
 - Rappels  : message + date/heure ; un planificateur les déclenche
-- Notes    : texte libre, recherche par mot-clé
+- Notes    : texte libre, recherche par mot-clé et par le sens
 """
 
 import re
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from core.prompt import format_date_fr
+from core.semantic import MAX_NOTES, note_text, search_min_score
 
 PRIORITIES = ("basse", "normale", "haute")
 
@@ -327,6 +328,28 @@ def format_reminders(reminders: list[Reminder]) -> str:
     return "\n".join(f"#{r.id} {format_when(r.due_at)} : {r.message}" for r in reminders)
 
 
+def search_notes(store: TaskStore, query: str, semantic=None, limit: int = 20) -> list[dict]:
+    """
+    Notes qui contiennent les mots cherchés, puis celles dont le sens est
+    proche (mémoire par le sens) ; seulement par mots si elle est indisponible.
+    """
+    found = store.search_notes(query, limit=limit)
+    if not query.strip() or semantic is None or len(found) >= limit:
+        return found
+    notes = {str(n["id"]): n for n in store.search_notes(limit=MAX_NOTES)}
+    hits = semantic.find(
+        "note", {ref: note_text(n) for ref, n in notes.items()}, query,
+        k=limit, min_score=search_min_score(),
+    )
+    seen = {n["id"] for n in found}
+    for ref, _ in hits or []:
+        note = notes.get(ref)
+        if note and note["id"] not in seen and len(found) < limit:
+            found.append(note)
+            seen.add(note["id"])
+    return found
+
+
 def format_notes(notes: list[dict]) -> str:
     if not notes:
         return "Aucune note trouvée."
@@ -341,8 +364,13 @@ def format_notes(notes: list[dict]) -> str:
 # Outils pour le modèle
 # ─────────────────────────────────────────────
 
-def register_task_tools(registry, store: TaskStore):
-    """Ajoute les outils tâches / rappels / notes au registre."""
+def register_task_tools(registry, store: TaskStore, semantic=None):
+    """
+    Ajoute les outils tâches / rappels / notes au registre.
+
+    Avec `semantic` (core.semantic.SemanticMemory), la recherche de notes
+    trouve aussi celles dont le sens est proche, sans mot en commun.
+    """
 
     @registry.tool()
     def ajouter_tache(titre: str, echeance: str = "", priorite: str = "normale") -> str:
@@ -440,12 +468,13 @@ def register_task_tools(registry, store: TaskStore):
     @registry.tool()
     def chercher_notes(recherche: str = "") -> str:
         """
-        Cherche dans les notes de l'utilisateur. Vide = dernières notes.
+        Cherche dans les notes de l'utilisateur, par mots et par le sens
+        ("mot de passe de la box" trouve "code wifi"). Vide = dernières notes.
 
         Args:
-            recherche : Mots à chercher dans le titre ou le contenu
+            recherche : Ce qu'on cherche, en mots ou en phrase
         """
-        return format_notes(store.search_notes(recherche))
+        return format_notes(search_notes(store, recherche, semantic))
 
     return registry
 

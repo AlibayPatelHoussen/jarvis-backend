@@ -105,7 +105,7 @@ Jarvis avec une clé `--confiance` ; la clé ne quitte jamais le serveur.
 |---|---|
 | Journalisation | Fichiers de logs dans `logs/`. |
 | Installation | `pyproject.toml`, commande `jarvis`, Dockerfile. |
-| Mémoire sémantique | Retrouver les souvenirs pertinents par le sens (embeddings Ollama), pas seulement par mot-clé. |
+| ✅ Mémoire sémantique | Faits et notes retrouvés par le sens : embeddings Ollama (`bge-m3`) rangés dans une base vectorielle SQLite (`sqlite-vec`), calculés en un seul passage par lot ; seuls les faits proches du message vont dans le prompt (`core/semantic.py`). |
 
 ---
 

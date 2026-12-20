@@ -17,6 +17,9 @@ SpeechRecognition>=3.10.0
 # Système (état de la machine, processus)
 psutil>=5.9
 
+# Mémoire par le sens : base vectorielle dans SQLite
+sqlite-vec>=0.1.6
+
 # Serveur (python start.py --server)
 cryptography>=41
 fastapi>=0.110
