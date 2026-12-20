@@ -182,3 +182,15 @@ def test_user_role_brain_gets_only_allowed_host_tools(host_server, tmp_path):
         names = [t["function"]["name"] for t in fake.requests[0]["tools"]]
         assert "nexus_bibliotheque" in names
         assert "nexus_telecharger" not in names and "nexus_supprimer_media" not in names
+
+
+def test_prompt_follows_the_host_guide(host_server):
+    host = HostTools(host_server["url"], SECRET)
+    host.refresh()
+    assert "chercher_telechargement" in host.prompt_section()   # règles générales
+    host_server["manifest"]["guide"] = [
+        "Pour télécharger, appelle directement nexus_telecharger avec le titre.", 42]
+    host.refresh(force=True)
+    section = host.prompt_section()
+    assert "- Pour télécharger, appelle directement nexus_telecharger avec le titre." in section
+    assert "- 42" in section and "chercher_telechargement" not in section
