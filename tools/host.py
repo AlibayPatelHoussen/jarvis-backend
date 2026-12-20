@@ -43,6 +43,8 @@ class HostTools:
         self.call_timeout = call_timeout
         self.name = "hôte"
         self.description = ""
+        # Consignes de l'hôte pour ses outils (ajoutées au prompt)
+        self.guide: list[str] = []
         self._tools: list[dict] = []
         self._fetched_at = 0.0
         self._version = ""
@@ -81,6 +83,8 @@ class HostTools:
             self._tools, self._version = tools, version
             self.name = str(manifest.get("name") or "hôte")[:40]
             self.description = str(manifest.get("description") or "")[:400]
+            guide = manifest.get("guide")
+            self.guide = [str(g)[:400] for g in guide[:8]] if isinstance(guide, list) else []
             return changed
 
     @property
@@ -130,16 +134,19 @@ class HostTools:
         """Ce que le modèle doit savoir de l'hôte (ajouté au prompt système)."""
         if not self._tools:
             return ""
-        return (
-            f"Application hôte « {self.name} » : {self.description}\n"
-            f"- Ses outils commencent par « {self._tools[0]['name'].split('_')[0]}_ ». "
-            "Utilise-les pour tout ce qui concerne cette application.\n"
-            "- Pour télécharger : cherche d'abord (…_chercher_telechargement), regarde les "
+        # Les consignes viennent de l'hôte (il connaît ses outils) ; sinon, les règles générales
+        rules = self.guide or [
+            "Pour télécharger : cherche d'abord (…_chercher_telechargement), regarde les "
             "saisons / chapitres si besoin (…_details_telechargement), puis télécharge "
-            "(…_telecharger) avec l'id exact renvoyé. Ne devine jamais un id.\n"
-            "- Après un renommage ou une suppression de fichiers de médias, relance "
-            "l'analyse de la bibliothèque concernée."
-        )
+            "(…_telecharger) avec l'id exact renvoyé. Ne devine jamais un id.",
+            "Après un renommage ou une suppression de fichiers de médias, relance "
+            "l'analyse de la bibliothèque concernée.",
+        ]
+        return "\n".join([
+            f"Application hôte « {self.name} » : {self.description}",
+            f"- Ses outils commencent par « {self._tools[0]['name'].split('_')[0]}_ ». "
+            "Utilise-les pour tout ce qui concerne cette application.",
+        ] + [f"- {rule}" for rule in rules])
 
 
 _default: Optional[HostTools] = None
