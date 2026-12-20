@@ -23,6 +23,8 @@ avant : tous les faits dans le prompt, recherche des notes par mots.
 """
 
 import hashlib
+import re
+import threading
 import logging
 import math
 import sqlite3
@@ -74,6 +76,23 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
+def _fingerprint(model: str, items: dict[str, str]) -> str:
+    """Empreinte d'une collection de textes (change dès qu'un texte change)."""
+    h = hashlib.sha256(model.encode("utf-8"))
+    for ref in sorted(items):
+        h.update(b"\0" + ref.encode("utf-8") + b"\1" + items[ref].encode("utf-8"))
+    return h.hexdigest()
+
+
+# Messages trop courts pour chercher par le sens ("bonjour", "merci", "ok")
+MIN_QUERY_WORDS = 3
+
+
+def worth_searching(message: str) -> bool:
+    """True si le message a assez de mots pour une recherche par le sens."""
+    return len(re.findall(r"\w+", message or "")) >= MIN_QUERY_WORDS
+
+
 class VectorStore:
     """
     Base vectorielle dans SQLite : un vecteur par texte rangé, identifié par
@@ -86,25 +105,43 @@ class VectorStore:
     def __init__(self, db_path: Path, use_extension: bool = True):
         self.db_path = Path(db_path)
         self.use_extension = use_extension and sqlite_vec is not None
+        # Une seule connexion (sqlite-vec chargé une fois), partagée entre
+        # les fils de l'API sous un verrou
+        self._conn: Optional[sqlite3.Connection] = None
+        self._lock = threading.RLock()
         self._init_db()
+
+    def _open(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        if self.use_extension:
+            try:
+                conn.enable_load_extension(True)
+                sqlite_vec.load(conn)
+                conn.enable_load_extension(False)
+            except (AttributeError, sqlite3.Error) as e:
+                # Python compilé sans chargement d'extensions : calcul en Python
+                logger.warning("sqlite-vec indisponible (%s) : recherche en Python", e)
+                self.use_extension = False
+        return conn
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            if self.use_extension:
-                try:
-                    conn.enable_load_extension(True)
-                    sqlite_vec.load(conn)
-                    conn.enable_load_extension(False)
-                except (AttributeError, sqlite3.Error) as e:
-                    # Python compilé sans chargement d'extensions : calcul en Python
-                    logger.warning("sqlite-vec indisponible (%s) : recherche en Python", e)
-                    self.use_extension = False
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        with self._lock:
+            if self._conn is None:
+                self._conn = self._open()
+            try:
+                with self._conn:
+                    yield self._conn
+            except sqlite3.DatabaseError:
+                # Connexion abîmée (fichier remplacé…) : rouverte au prochain appel
+                self.close()
+                raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     @property
     def backend(self) -> str:
@@ -193,6 +230,9 @@ class SemanticMemory:
         self.store = store or VectorStore(db_path)
         self._down_until = 0.0
         self.last_error: Optional[str] = None
+        # Empreinte des textes déjà rangés, par type : rien à relire en base
+        # tant que les faits / notes ne changent pas
+        self._synced: dict[str, str] = {}
 
     def ready(self) -> bool:
         """False si désactivée, ou en pause après un échec récent."""
@@ -229,7 +269,12 @@ class SemanticMemory:
         if not self.ready():
             return None
         pending: list[tuple[str, str, str]] = []  # (kind, ref, texte)
+        changed: dict[str, str] = {}
         for kind, items in collections.items():
+            mark = _fingerprint(self.model, items)
+            if self._synced.get(kind) == mark:
+                continue  # rien n'a changé depuis le dernier message
+            changed[kind] = mark
             self.store.prune(kind, set(items))
             stale = self.store.stale(kind, items, self.model)
             pending += [(kind, ref, items[ref]) for ref in stale]
@@ -241,6 +286,7 @@ class SemanticMemory:
             by_kind.setdefault(kind, []).append((ref, text, vec))
         for kind, rows in by_kind.items():
             self.store.put(kind, self.model, rows)
+        self._synced.update(changed)
         return vectors[0]
 
     def search(self, kind: str, query: list[float], k: int = 5,

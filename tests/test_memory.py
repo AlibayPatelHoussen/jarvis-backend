@@ -188,3 +188,43 @@ def test_long_term_get_all_keeps_insertion_order():
     for key in ["z", "a", "m"]:
         mem.save(key, key.upper())
     assert list(mem.get_all()) == ["z", "a", "m"]
+
+
+# ─────────────────────────────────────────────
+# ConversationMemory (discussion gardée en SQLite)
+# ─────────────────────────────────────────────
+
+def test_conversation_memory_survives_restart(tmp_path):
+    from core.memory import ConversationMemory
+    db = tmp_path / "m.db"
+    memory = ConversationMemory(db, max_messages=4)
+    for i in range(3):
+        memory.add("user", f"q{i}")
+        memory.add("assistant", f"r{i}")
+    assert memory.count() == 4
+    again = ConversationMemory(db, max_messages=4)
+    assert again.get_history()[0] == {"role": "user", "content": "q1"}
+    assert [m["content"] for m in again.log()] == ["q0", "r0", "q1", "r1", "q2", "r2"]
+    again.clear()
+    assert ConversationMemory(db).log() == [] and again.count() == 0
+
+
+def test_conversation_memory_context_starts_with_user(tmp_path):
+    from core.memory import ConversationMemory
+    db = tmp_path / "m.db"
+    memory = ConversationMemory(db, max_messages=20)
+    memory.add("user", "q0")
+    memory.add("assistant", "r0")
+    memory.add("assistant", "r0 bis")
+    memory.add("user", "q1")
+    memory.add("assistant", "r1")
+    assert ConversationMemory(db, max_messages=3).get_history()[0]["content"] == "q1"
+
+
+def test_conversation_memory_keeps_a_bounded_log(tmp_path, monkeypatch):
+    from core.memory import ConversationMemory
+    monkeypatch.setattr(ConversationMemory, "KEEP", 5)
+    memory = ConversationMemory(tmp_path / "m.db")
+    for i in range(8):
+        memory.add("user", f"m{i}")
+    assert [m["content"] for m in memory.log()] == ["m3", "m4", "m5", "m6", "m7"]

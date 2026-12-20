@@ -7,6 +7,8 @@ Deux niveaux :
 - ShortTermMemory : historique de la conversation en cours.
   Stocké en RAM. Perdu quand Jarvis s'arrête.
   Utilisé pour donner le contexte au LLM.
+  ConversationMemory : la même, gardée en SQLite (API : la discussion
+  reste jusqu'à ce que l'utilisateur l'efface, même après un redémarrage).
 
 - LongTermMemory : faits importants sur l'utilisateur.
   Stocké en SQLite. Persiste entre les sessions.
@@ -87,6 +89,74 @@ class ShortTermMemory:
     def count(self) -> int:
         """Retourne le nombre de messages dans l'historique."""
         return len(self._messages)
+
+
+class ConversationMemory(ShortTermMemory):
+    """
+    Conversation gardée en SQLite (table « conversation » de la base de
+    l'utilisateur).
+
+    - Le modèle reçoit toujours les max_messages derniers messages.
+    - Toute la discussion (jusqu'à KEEP messages) reste affichable par
+      log() : quitter la page ou redémarrer Jarvis ne l'efface pas ;
+      seul clear() (« Nouvelle conversation ») la supprime.
+    """
+
+    KEEP = 1000
+
+    def __init__(self, db_path: Path, max_messages: int = 20):
+        super().__init__(max_messages=max_messages)
+        self.db_path = Path(db_path)
+        with self._connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS conversation (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role       TEXT NOT NULL,
+                    content    TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+        recent = self.log(limit=self.max_messages)
+        # Le contexte commence par un message de l'utilisateur
+        while recent and recent[0]["role"] != "user":
+            recent.pop(0)
+        self._messages = [{"role": m["role"], "content": m["content"]} for m in recent]
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def add(self, role: str, content: str) -> None:
+        super().add(role, content)
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO conversation (role, content, created_at) VALUES (?, ?, ?)",
+                (role, content, datetime.now().isoformat(timespec="seconds")),
+            )
+            conn.execute(
+                "DELETE FROM conversation WHERE id <= "
+                "(SELECT id FROM conversation ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                (self.KEEP,),
+            )
+
+    def log(self, limit: int = 200) -> list[dict]:
+        """Les derniers messages de la discussion, du plus ancien au plus récent."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT role, content, created_at FROM conversation "
+                "ORDER BY id DESC LIMIT ?", (limit,),
+            ).fetchall()
+        return [{"role": r, "content": c, "created_at": t} for r, c, t in reversed(rows)]
+
+    def clear(self) -> None:
+        super().clear()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM conversation")
 
 
 # ─────────────────────────────────────────────
