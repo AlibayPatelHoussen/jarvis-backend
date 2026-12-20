@@ -236,3 +236,69 @@ def test_chercher_notes_by_meaning(tmp_path, llm, server):
     plain = build_tools(long_term, store, _env(tmp_path), role="user")
     assert plain.execute("chercher_notes", {"recherche": "mot de passe de la box"}) == (
         "Aucune note trouvée.")
+
+
+# ─────────────────────────────────────────────
+# Coût par message
+# ─────────────────────────────────────────────
+
+def test_prepare_skips_database_when_nothing_changed(tmp_path, llm, server, monkeypatch):
+    memory = SemanticMemory(tmp_path / "m.db", llm, model="bge-m3", enabled=True)
+    notes = {"1": "Code wifi : 1234"}
+    memory.prepare({"note": notes}, "wifi ?")
+    calls = []
+    monkeypatch.setattr(memory.store, "prune", lambda *a: calls.append("prune"))
+    monkeypatch.setattr(memory.store, "stale", lambda *a: calls.append("stale") or [])
+    memory.prepare({"note": dict(notes)}, "et la box ?")
+    assert calls == []
+    # Une note change : la base est relue pour ce type seulement
+    memory.prepare({"note": {"1": "Code wifi : 9999"}}, "wifi ?")
+    assert calls == ["prune", "stale"]
+
+
+def test_prepare_retries_sync_after_a_failure(tmp_path, server):
+    llm = Ollama(host=server.url, model="mistral")
+    memory = SemanticMemory(tmp_path / "m.db", llm, model="absent", enabled=True)
+    assert memory.prepare({"note": {"1": "wifi"}}, "box") is None
+    assert memory._synced == {}
+
+
+def test_vector_store_keeps_one_connection(tmp_path):
+    store = VectorStore(tmp_path / "v.db", use_extension=False)
+    store.put("note", "m", [("1", "wifi", fake_embed("wifi"))])
+    first = store._conn
+    store.search("note", "m", fake_embed("box"))
+    store.stale("note", {"1": "wifi"}, "m")
+    assert store._conn is first
+    store.close()
+    assert store._conn is None
+    assert store.stale("note", {"1": "wifi"}, "m") == []
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Bonjour", False), ("merci !", False), ("ok cool", False),
+    ("Comment va le serveur ?", True), ("code du wifi stp", True),
+])
+def test_worth_searching(message, expected):
+    assert semantic_module.worth_searching(message) is expected
+
+
+def test_brain_skips_embeddings_for_short_messages(tmp_path, llm, server):
+    brain = _brain(tmp_path, llm)
+    brain.tasks.add_note("1234-ABCD", title="Code wifi")
+    brain.process("Merci")
+    assert server.embed_requests == []
+    brain.process("Le code du wifi ?")
+    assert len(server.embed_requests) == 1
+
+
+@pytest.mark.parametrize("value, ram, expected", [
+    ("auto", 7.6, "granite-embedding:278m"),
+    ("auto", 16.0, "bge-m3"),
+    ("", 11.6, "bge-m3"),
+    ("auto", 0.0, "bge-m3"),          # RAM inconnue
+    ("bge-m3:latest", 4.0, "bge-m3:latest"),
+    ("nomic-embed-text", 32.0, "nomic-embed-text"),
+])
+def test_resolve_embed_model(value, ram, expected):
+    assert settings.resolve_embed_model(value, ram=ram) == expected

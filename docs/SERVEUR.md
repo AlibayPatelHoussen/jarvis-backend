@@ -163,7 +163,7 @@ Tout est dans `/opt/jarvis/.env` (puis `sudo systemctl restart jarvis`) :
 | `JARVIS_CORS_ORIGINS` | Interfaces web autorisées à appeler l'API depuis le navigateur |
 | `JARVIS_PUSH_CONTACT` | E-mail transmis aux services de notifications push (`mailto:…`) |
 | `JARVIS_DATA_DIR` | Mémoire, tâches, rappels, notes, clés (`/var/lib/jarvis`) |
-| `OLLAMA_EMBED_MODEL` | Modèle d'embeddings de la mémoire par le sens (`bge-m3`) |
+| `OLLAMA_EMBED_MODEL` | Modèle d'embeddings de la mémoire par le sens (`auto` : `bge-m3` dès 12 Go de RAM, sinon `granite-embedding:278m`) |
 | `JARVIS_SEMANTIC` | `off` pour couper la mémoire par le sens |
 | `JARVIS_FACTS_IN_PROMPT` | Au-delà, seuls les faits les plus proches du message vont dans le prompt (12) |
 | `JARVIS_SEMANTIC_MIN_SCORE` | Ressemblance minimale (0 à 1) d'une note jointe au message (0,55) |
