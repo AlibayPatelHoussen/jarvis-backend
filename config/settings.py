@@ -67,6 +67,29 @@ try:
 except ValueError:
     OLLAMA_NUM_CTX = 4096
 
+# Mémoire par le sens : chaque fait / note devient un vecteur (embedding) calculé
+# par ce modèle d'Ollama et rangé dans une base vectorielle (SQLite + sqlite-vec).
+# bge-m3 : multilingue, très bon en français (≈ 1,2 Go).
+OLLAMA_EMBED_MODEL: str = os.environ.get("OLLAMA_EMBED_MODEL", "bge-m3")
+SEMANTIC_ENABLED: bool = os.environ.get("JARVIS_SEMANTIC", "on").lower() not in (
+    "off", "0", "non", "false"
+)
+try:
+    # Textes envoyés au modèle d'embeddings en un seul passage
+    EMBED_BATCH: int = max(1, int(os.environ.get("JARVIS_EMBED_BATCH", "32")))
+except ValueError:
+    EMBED_BATCH = 32
+try:
+    # Au-delà de ce nombre de faits, seuls les plus proches du message vont dans le prompt
+    FACTS_IN_PROMPT: int = max(1, int(os.environ.get("JARVIS_FACTS_IN_PROMPT", "12")))
+except ValueError:
+    FACTS_IN_PROMPT = 12
+try:
+    # Ressemblance minimale (cosinus, 0 à 1) pour qu'une note accompagne le message
+    SEMANTIC_MIN_SCORE: float = float(os.environ.get("JARVIS_SEMANTIC_MIN_SCORE", "0.55"))
+except ValueError:
+    SEMANTIC_MIN_SCORE = 0.55
+
 # Laisser le modèle utiliser des outils (nécessite un modèle compatible)
 TOOLS_ENABLED: bool = os.environ.get("JARVIS_TOOLS", "on").lower() not in (
     "off", "0", "non", "false"

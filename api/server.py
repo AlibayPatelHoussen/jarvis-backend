@@ -256,8 +256,12 @@ def create_app(
             warning = "Ollama n'est pas accessible."
         elif not llm.has_model():
             warning = f"Le modèle '{llm.model}' n'est pas installé."
+        # Mémoire par le sens (facultative) : son modèle d'embeddings est-il là ?
+        embed = settings.OLLAMA_EMBED_MODEL if settings.SEMANTIC_ENABLED else None
+        semantic_ready = bool(embed) and warning is None and llm.has_model(embed)
         return {"status": "ok", "version": VERSION, "model": llm.model,
-                "llm_ready": warning is None, "warning": warning}
+                "llm_ready": warning is None, "warning": warning,
+                "embed_model": embed, "semantic_ready": semantic_ready}
 
     # ─────────────────────────────────────────
     # Routes protégées

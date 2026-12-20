@@ -66,6 +66,8 @@ def test_health_and_root_are_public(setup):
     health = client.get("/health").json()
     assert health["status"] == "ok" and health["llm_ready"] is True
     assert health["model"] == "qwen2.5:7b"
+    # Mémoire par le sens : le faux Ollama n'a pas bge-m3
+    assert health["embed_model"] == "bge-m3" and health["semantic_ready"] is False
     root = client.get("/").json()
     assert root["name"] == "Jarvis" and "aucune interface" in root["description"]
 

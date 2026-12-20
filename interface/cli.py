@@ -111,6 +111,9 @@ def run() -> None:
         print("  En attendant, les commandes (aide, calcul, météo,")
         print("  actualités, mémoire) fonctionnent.")
         print()
+    elif (info := brain.semantic_health()):
+        print(f"  Info : {info}")
+        print()
 
     # Rappels manqués pendant que Jarvis était fermé : affichés tout de
     # suite, puis vérification en arrière-plan
